@@ -18,6 +18,7 @@
 
 package org.apache.paimon.format.avro;
 
+import org.apache.paimon.format.FormatFileMetadata;
 import org.apache.paimon.fs.CloseShieldOutputStream;
 import org.apache.paimon.fs.PositionOutputStream;
 
@@ -42,7 +43,14 @@ public class AvroWriterFactory<T> {
 
     public AvroBulkWriter<T> create(PositionOutputStream out, String compression)
             throws IOException {
+        return create(out, compression, FormatFileMetadata.empty());
+    }
+
+    public AvroBulkWriter<T> create(
+            PositionOutputStream out, String compression, FormatFileMetadata fileMetadata)
+            throws IOException {
         return new AvroBulkWriter<>(
-                avroBuilder.createWriter(new CloseShieldOutputStream(out), compression));
+                avroBuilder.createWriter(
+                        new CloseShieldOutputStream(out), compression, fileMetadata));
     }
 }

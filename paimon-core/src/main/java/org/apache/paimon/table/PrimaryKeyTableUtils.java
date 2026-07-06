@@ -31,7 +31,9 @@ import org.apache.paimon.schema.TableSchema;
 import org.apache.paimon.types.DataField;
 import org.apache.paimon.types.RowType;
 
+import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.apache.paimon.CoreOptions.AGGREGATION_REMOVE_RECORD_ON_DELETE;
@@ -53,6 +55,41 @@ public class PrimaryKeyTableUtils {
         return keyFields.stream()
                 .map(f -> f.newName(KEY_FIELD_PREFIX + f.name()).newId(f.id() + KEY_FIELD_ID_START))
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * Returns the physical data file schema for a table. For primary-key tables this matches the
+     * key-value layout written to Parquet/Orc/Avro files, including {@code _KEY_*}, {@code
+     * _SEQUENCE_NUMBER}, and {@code _VALUE_KIND} system columns.
+     */
+    public static List<DataField> dataFileFields(TableSchema schema) {
+        if (schema.primaryKeys().isEmpty()) {
+            return schema.fields();
+        }
+
+        CoreOptions options = new CoreOptions(Options.fromMap(schema.options()));
+        List<DataField> keyFields;
+        if (options.dataFileThinMode() && supportsThinDataFile(schema)) {
+            keyFields = Collections.emptyList();
+        } else {
+            keyFields = addKeyNamePrefix(schema.trimmedPrimaryKeysFields());
+        }
+        return KeyValue.createKeyValueFields(keyFields, schema.fields());
+    }
+
+    private static boolean supportsThinDataFile(TableSchema schema) {
+        List<DataField> keyFields = addKeyNamePrefix(schema.trimmedPrimaryKeysFields());
+        Set<Integer> valueFieldIds =
+                schema.fields().stream().map(DataField::id).collect(Collectors.toSet());
+        for (DataField field : keyFields) {
+            if (!SpecialFields.isKeyField(field.name())) {
+                return false;
+            }
+            if (!valueFieldIds.contains(field.id() - KEY_FIELD_ID_START)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public static MergeFunctionFactory<KeyValue> createMergeFunctionFactory(

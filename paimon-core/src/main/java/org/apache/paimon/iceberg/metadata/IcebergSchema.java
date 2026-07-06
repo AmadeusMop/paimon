@@ -19,6 +19,7 @@
 package org.apache.paimon.iceberg.metadata;
 
 import org.apache.paimon.schema.TableSchema;
+import org.apache.paimon.table.PrimaryKeyTableUtils;
 import org.apache.paimon.utils.JsonSerdeUtil;
 
 import org.apache.paimon.shade.jackson2.com.fasterxml.jackson.annotation.JsonCreator;
@@ -55,7 +56,7 @@ public class IcebergSchema {
     public static IcebergSchema create(TableSchema tableSchema) {
         return new IcebergSchema(
                 (int) tableSchema.id(),
-                tableSchema.fields().stream()
+                PrimaryKeyTableUtils.dataFileFields(tableSchema).stream()
                         .map(IcebergDataField::new)
                         .collect(Collectors.toList()));
     }

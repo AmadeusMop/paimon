@@ -21,10 +21,12 @@ package org.apache.paimon.format.avro;
 import org.apache.paimon.data.InternalRow;
 import org.apache.paimon.format.FileFormat;
 import org.apache.paimon.format.FileFormatFactory.FormatContext;
+import org.apache.paimon.format.FormatFileMetadata;
 import org.apache.paimon.format.FormatReaderFactory;
 import org.apache.paimon.format.FormatWriter;
 import org.apache.paimon.format.FormatWriterFactory;
 import org.apache.paimon.format.SimpleStatsExtractor;
+import org.apache.paimon.format.SupportsFileMetadata;
 import org.apache.paimon.fs.PositionOutputStream;
 import org.apache.paimon.options.ConfigOption;
 import org.apache.paimon.options.ConfigOptions;
@@ -111,20 +113,21 @@ public class AvroFileFormat extends FileFormat {
     }
 
     /** A {@link FormatWriterFactory} to write {@link InternalRow}. */
-    private class RowAvroWriterFactory implements FormatWriterFactory {
+    private class RowAvroWriterFactory implements SupportsFileMetadata {
 
         private final AvroWriterFactory<InternalRow> factory;
 
         private RowAvroWriterFactory(RowType rowType) {
             this.factory =
                     new AvroWriterFactory<>(
-                            (out, compression) -> {
+                            (out, compression, fileMetadata) -> {
                                 Schema schema =
                                         AvroSchemaConverter.convertToSchema(
                                                 rowType, options.get(AVRO_ROW_NAME_MAPPING));
                                 AvroRowDatumWriter datumWriter = new AvroRowDatumWriter(rowType);
                                 DataFileWriter<InternalRow> dataFileWriter =
                                         new DataFileWriter<>(datumWriter);
+                                fileMetadata.forEach(dataFileWriter::setMeta);
                                 dataFileWriter.setCodec(createCodecFactory(compression));
                                 dataFileWriter.setFlushOnEveryBlock(false);
                                 dataFileWriter.create(schema, out);
@@ -135,7 +138,14 @@ public class AvroFileFormat extends FileFormat {
         @Override
         public FormatWriter create(PositionOutputStream out, String compression)
                 throws IOException {
-            AvroBulkWriter<InternalRow> writer = factory.create(out, compression);
+            return create(out, compression, FormatFileMetadata.empty());
+        }
+
+        @Override
+        public FormatWriter create(
+                PositionOutputStream out, String compression, FormatFileMetadata fileMetadata)
+                throws IOException {
+            AvroBulkWriter<InternalRow> writer = factory.create(out, compression, fileMetadata);
             return new FormatWriter() {
 
                 @Override

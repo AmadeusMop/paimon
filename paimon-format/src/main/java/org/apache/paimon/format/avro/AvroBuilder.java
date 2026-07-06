@@ -18,6 +18,8 @@
 
 package org.apache.paimon.format.avro;
 
+import org.apache.paimon.format.FormatFileMetadata;
+
 import org.apache.avro.file.DataFileWriter;
 
 import java.io.IOException;
@@ -29,6 +31,7 @@ import java.io.Serializable;
 public interface AvroBuilder<T> extends Serializable {
 
     /** Creates and configures an Avro writer to the given output file. */
-    DataFileWriter<T> createWriter(OutputStream outputStream, String compression)
+    DataFileWriter<T> createWriter(
+            OutputStream outputStream, String compression, FormatFileMetadata fileMetadata)
             throws IOException;
 }

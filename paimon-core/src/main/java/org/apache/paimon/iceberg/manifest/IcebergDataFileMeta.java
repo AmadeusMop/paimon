@@ -25,6 +25,7 @@ import org.apache.paimon.data.InternalRow;
 import org.apache.paimon.iceberg.metadata.IcebergDataField;
 import org.apache.paimon.iceberg.metadata.IcebergSchema;
 import org.apache.paimon.stats.SimpleStats;
+import org.apache.paimon.table.SpecialFields;
 import org.apache.paimon.types.DataField;
 import org.apache.paimon.types.DataTypeRoot;
 import org.apache.paimon.types.DataTypes;
@@ -151,24 +152,13 @@ public class IcebergDataFileMeta {
             IcebergSchema icebergSchema,
             SimpleStats stats,
             @Nullable List<String> statsColumns) {
-        int numFields = icebergSchema.fields().size();
-        Map<String, Integer> indexMap = new HashMap<>();
-        if (statsColumns == null) {
-            for (int i = 0; i < numFields; i++) {
-                indexMap.put(icebergSchema.fields().get(i).name(), i);
-            }
-        } else {
-            for (int i = 0; i < statsColumns.size(); i++) {
-                indexMap.put(statsColumns.get(i), i);
-            }
-        }
+        Map<String, Integer> indexMap = buildStatsIndexMap(icebergSchema, statsColumns);
 
         Map<Integer, Long> nullValueCounts = new HashMap<>();
         Map<Integer, byte[]> lowerBounds = new HashMap<>();
         Map<Integer, byte[]> upperBounds = new HashMap<>();
 
-        for (int i = 0; i < numFields; i++) {
-            IcebergDataField field = icebergSchema.fields().get(i);
+        for (IcebergDataField field : icebergSchema.fields()) {
             if (!indexMap.containsKey(field.name())) {
                 continue;
             }
@@ -350,5 +340,26 @@ public class IcebergDataFileMeta {
                 referencedDataFile,
                 contentOffset,
                 contentSizeInBytes);
+    }
+
+    static Map<String, Integer> buildStatsIndexMap(
+            IcebergSchema icebergSchema, @Nullable List<String> statsColumns) {
+        Map<String, Integer> indexMap = new HashMap<>();
+        if (statsColumns != null) {
+            for (int i = 0; i < statsColumns.size(); i++) {
+                indexMap.put(statsColumns.get(i), i);
+            }
+            return indexMap;
+        }
+
+        int statsIdx = 0;
+        for (IcebergDataField field : icebergSchema.fields()) {
+            String name = field.name();
+            if (SpecialFields.isSystemField(name)) {
+                continue;
+            }
+            indexMap.put(name, statsIdx++);
+        }
+        return indexMap;
     }
 }

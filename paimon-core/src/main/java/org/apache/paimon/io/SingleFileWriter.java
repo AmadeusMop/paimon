@@ -21,9 +21,11 @@ package org.apache.paimon.io;
 import org.apache.paimon.data.InternalRow;
 import org.apache.paimon.format.BundleFormatWriter;
 import org.apache.paimon.format.FileAwareFormatWriter;
+import org.apache.paimon.format.FormatFileMetadata;
 import org.apache.paimon.format.FormatWriter;
 import org.apache.paimon.format.FormatWriterFactory;
 import org.apache.paimon.format.SupportsDirectWrite;
+import org.apache.paimon.format.SupportsFileMetadata;
 import org.apache.paimon.fs.AsyncPositionOutputStream;
 import org.apache.paimon.fs.FileIO;
 import org.apache.paimon.fs.Path;
@@ -70,6 +72,17 @@ public abstract class SingleFileWriter<T, R> implements FileWriter<T, R> {
             Function<T, InternalRow> converter,
             String compression,
             boolean asyncWrite) {
+        this(fileIO, factory, path, converter, compression, asyncWrite, FormatFileMetadata.empty());
+    }
+
+    public SingleFileWriter(
+            FileIO fileIO,
+            FormatWriterFactory factory,
+            Path path,
+            Function<T, InternalRow> converter,
+            String compression,
+            boolean asyncWrite,
+            FormatFileMetadata fileMetadata) {
         this.fileIO = fileIO;
         this.path = path;
         this.converter = converter;
@@ -84,7 +97,12 @@ public abstract class SingleFileWriter<T, R> implements FileWriter<T, R> {
                 if (asyncWrite) {
                     out = new AsyncPositionOutputStream(out);
                 }
-                writer = factory.create(out, compression);
+                if (factory instanceof SupportsFileMetadata) {
+                    writer =
+                            ((SupportsFileMetadata) factory).create(out, compression, fileMetadata);
+                } else {
+                    writer = factory.create(out, compression);
+                }
             }
 
             if (writer instanceof FileAwareFormatWriter) {

@@ -21,6 +21,7 @@ package org.apache.paimon.iceberg.manifest;
 import org.apache.paimon.annotation.VisibleForTesting;
 import org.apache.paimon.data.InternalRow;
 import org.apache.paimon.format.FileFormat;
+import org.apache.paimon.format.FormatFileMetadata;
 import org.apache.paimon.format.FormatReaderFactory;
 import org.apache.paimon.format.FormatWriterFactory;
 import org.apache.paimon.format.SimpleColStats;
@@ -30,12 +31,15 @@ import org.apache.paimon.fs.Path;
 import org.apache.paimon.iceberg.IcebergOptions;
 import org.apache.paimon.iceberg.IcebergPathFactory;
 import org.apache.paimon.iceberg.manifest.IcebergManifestFileMeta.Content;
+import org.apache.paimon.iceberg.metadata.IcebergPartitionField;
 import org.apache.paimon.iceberg.metadata.IcebergPartitionSpec;
+import org.apache.paimon.iceberg.metadata.IcebergSchema;
 import org.apache.paimon.io.RollingFileWriterImpl;
 import org.apache.paimon.io.SingleFileWriter;
 import org.apache.paimon.manifest.ManifestEntry;
 import org.apache.paimon.options.MemorySize;
 import org.apache.paimon.options.Options;
+import org.apache.paimon.schema.SchemaManager;
 import org.apache.paimon.table.FileStoreTable;
 import org.apache.paimon.types.DataType;
 import org.apache.paimon.types.RowType;
@@ -51,6 +55,7 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.IntFunction;
 
 import static org.apache.paimon.iceberg.manifest.IcebergConversions.toByteBuffer;
 
@@ -65,6 +70,9 @@ public class IcebergManifestFile extends ObjectsFile<IcebergManifestEntry> {
     private final RowType partitionType;
     private final FormatWriterFactory writerFactory;
     private final MemorySize targetFileSize;
+    private final List<String> partitionKeys;
+    private final IntFunction<IcebergSchema> schemaForId;
+    private final int formatVersion;
 
     public IcebergManifestFile(
             FileIO fileIO,
@@ -73,7 +81,10 @@ public class IcebergManifestFile extends ObjectsFile<IcebergManifestEntry> {
             FormatWriterFactory writerFactory,
             String compression,
             PathFactory pathFactory,
-            MemorySize targetFileSize) {
+            MemorySize targetFileSize,
+            List<String> partitionKeys,
+            IntFunction<IcebergSchema> schemaForId,
+            int formatVersion) {
         super(
                 fileIO,
                 new IcebergManifestEntrySerializer(partitionType),
@@ -86,6 +97,9 @@ public class IcebergManifestFile extends ObjectsFile<IcebergManifestEntry> {
         this.partitionType = partitionType;
         this.writerFactory = writerFactory;
         this.targetFileSize = targetFileSize;
+        this.partitionKeys = partitionKeys;
+        this.schemaForId = schemaForId;
+        this.formatVersion = formatVersion;
     }
 
     @VisibleForTesting
@@ -114,6 +128,9 @@ public class IcebergManifestFile extends ObjectsFile<IcebergManifestEntry> {
                         + "k_id_k129_v130:129,"
                         + "v_id_k129_v130:130");
         FileFormat manifestFileAvro = FileFormat.fromIdentifier("avro", avroOptions);
+        SchemaManager schemaManager = new SchemaManager(table.fileIO(), table.location());
+        IntFunction<IcebergSchema> schemaForId =
+                schemaId -> IcebergSchema.create(schemaManager.schema(schemaId));
         return new IcebergManifestFile(
                 table.fileIO(),
                 partitionType,
@@ -121,7 +138,10 @@ public class IcebergManifestFile extends ObjectsFile<IcebergManifestEntry> {
                 manifestFileAvro.createWriterFactory(entryType),
                 avroOptions.get(IcebergOptions.MANIFEST_COMPRESSION),
                 pathFactory.manifestFileFactory(),
-                table.coreOptions().manifestTargetSize());
+                table.coreOptions().manifestTargetSize(),
+                table.schema().partitionKeys(),
+                schemaForId,
+                avroOptions.get(IcebergOptions.FORMAT_VERSION));
     }
 
     public List<IcebergManifestEntry> read(IcebergManifestFileMeta meta) {
@@ -163,16 +183,19 @@ public class IcebergManifestFile extends ObjectsFile<IcebergManifestEntry> {
     }
 
     public List<IcebergManifestFileMeta> rollingWrite(
-            Iterator<IcebergManifestEntry> entries, long sequenceNumber) {
-
-        return rollingWrite(entries, sequenceNumber, Content.DATA);
+            Iterator<IcebergManifestEntry> entries, long sequenceNumber, int schemaId) {
+        return rollingWrite(entries, sequenceNumber, schemaId, Content.DATA);
     }
 
     public List<IcebergManifestFileMeta> rollingWrite(
-            Iterator<IcebergManifestEntry> entries, long sequenceNumber, Content content) {
+            Iterator<IcebergManifestEntry> entries,
+            long sequenceNumber,
+            int schemaId,
+            Content content) {
         RollingFileWriterImpl<IcebergManifestEntry, IcebergManifestFileMeta> writer =
                 new RollingFileWriterImpl<>(
-                        () -> createWriter(sequenceNumber, content), targetFileSize.getBytes());
+                        () -> createWriter(sequenceNumber, schemaId, content),
+                        targetFileSize.getBytes());
         try {
             writer.write(entries);
             writer.close();
@@ -183,9 +206,20 @@ public class IcebergManifestFile extends ObjectsFile<IcebergManifestEntry> {
     }
 
     public SingleFileWriter<IcebergManifestEntry, IcebergManifestFileMeta> createWriter(
-            long sequenceNumber, Content content) {
+            long sequenceNumber, int schemaId, Content content) {
+        IcebergSchema icebergSchema = schemaForId.apply(schemaId);
+        List<IcebergPartitionField> partitionFields =
+                IcebergManifestAvroMetadata.partitionFields(partitionKeys, icebergSchema);
+        IcebergManifestAvroMetadata avroMetadata =
+                IcebergManifestAvroMetadata.create(
+                        icebergSchema, partitionFields, formatVersion, content);
         return new IcebergManifestEntryWriter(
-                writerFactory, pathFactory.newPath(), compression, sequenceNumber, content);
+                writerFactory,
+                pathFactory.newPath(),
+                compression,
+                sequenceNumber,
+                content,
+                avroMetadata.toFormatFileMetadata());
     }
 
     private class IcebergManifestEntryWriter
@@ -209,14 +243,16 @@ public class IcebergManifestFile extends ObjectsFile<IcebergManifestEntry> {
                 Path path,
                 String fileCompression,
                 long sequenceNumber,
-                Content content) {
+                Content content,
+                FormatFileMetadata fileMetadata) {
             super(
                     IcebergManifestFile.this.fileIO,
                     factory,
                     path,
                     serializer::toRow,
                     fileCompression,
-                    false);
+                    false,
+                    fileMetadata);
             this.partitionStatsCollector = new SimpleStatsCollector(partitionType);
             this.sequenceNumber = sequenceNumber;
             this.content = content;

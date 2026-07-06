@@ -344,10 +344,11 @@ public class IcebergCommitCallback implements CommitCallback, TagCallback {
             }
         }
 
+        int schemaId = (int) schemaCache.getLatestSchemaId();
         List<IcebergManifestFileMeta> dataManifestFileMetas = new ArrayList<>();
         if (!dataFileEntries.isEmpty()) {
             dataManifestFileMetas.addAll(
-                    manifestFile.rollingWrite(dataFileEntries.iterator(), snapshotId));
+                    manifestFile.rollingWrite(dataFileEntries.iterator(), snapshotId, schemaId));
         }
 
         List<IcebergManifestFileMeta> dvManifestFileMetas = new ArrayList<>();
@@ -356,6 +357,7 @@ public class IcebergCommitCallback implements CommitCallback, TagCallback {
                     manifestFile.rollingWrite(
                             dvFileEntries.iterator(),
                             snapshotId,
+                            schemaId,
                             IcebergManifestFileMeta.Content.DELETES));
         }
 
@@ -382,7 +384,6 @@ public class IcebergCommitCallback implements CommitCallback, TagCallback {
 
         String manifestListFileName = manifestList.writeWithoutRolling(allManifestFileMetas);
 
-        int schemaId = (int) schemaCache.getLatestSchemaId();
         IcebergSchema icebergSchema = schemaCache.get(schemaId);
         List<IcebergPartitionField> partitionFields =
                 getPartitionFields(table.schema().partitionKeys(), icebergSchema);
@@ -862,6 +863,7 @@ public class IcebergCommitCallback implements CommitCallback, TagCallback {
         }
 
         SchemaCache schemaCache = new SchemaCache();
+        int schemaId = (int) schemaCache.getLatestSchemaId();
         return manifestFile.rollingWrite(
                 addedFiles.entrySet().stream()
                         .map(
@@ -886,7 +888,8 @@ public class IcebergCommitCallback implements CommitCallback, TagCallback {
                                             icebergFileMeta);
                                 })
                         .iterator(),
-                currentSnapshotId);
+                currentSnapshotId,
+                schemaId);
     }
 
     private Pair<List<IcebergManifestFileMeta>, String> createWithDeleteManifestFileMetas(
@@ -899,6 +902,8 @@ public class IcebergCommitCallback implements CommitCallback, TagCallback {
             throws IOException {
         String operation = IcebergSnapshotSummary.APPEND.operation();
         List<IcebergManifestFileMeta> newManifestFileMetas = new ArrayList<>();
+        SchemaCache schemaCache = new SchemaCache();
+        int schemaId = (int) schemaCache.getLatestSchemaId();
 
         RowType partitionType = table.schema().logicalPartitionType();
         PartitionPredicate predicate =
@@ -969,7 +974,8 @@ public class IcebergCommitCallback implements CommitCallback, TagCallback {
                         }
                     }
                     newManifestFileMetas.addAll(
-                            manifestFile.rollingWrite(newEntries.iterator(), currentSnapshotId));
+                            manifestFile.rollingWrite(
+                                    newEntries.iterator(), currentSnapshotId, schemaId));
                 }
             } else {
                 // partition of this file meta is not modified in this snapshot,
@@ -991,6 +997,8 @@ public class IcebergCommitCallback implements CommitCallback, TagCallback {
             List<IcebergManifestFileMeta> toCompact, long currentSnapshotId) throws IOException {
         List<IcebergManifestFileMeta> result = new ArrayList<>();
         long targetSizeInBytes = table.coreOptions().manifestTargetSize().getBytes();
+        SchemaCache schemaCache = new SchemaCache();
+        int schemaId = (int) schemaCache.getLatestSchemaId();
 
         List<IcebergManifestFileMeta> candidates = new ArrayList<>();
         long totalSizeInBytes = 0;
@@ -1050,7 +1058,8 @@ public class IcebergCommitCallback implements CommitCallback, TagCallback {
                 };
         Iterable<IcebergManifestEntry> newEntries =
                 ManifestReadThreadPool.sequentialBatchedExecute(processor, candidates, null);
-        result.addAll(manifestFile.rollingWrite(newEntries.iterator(), currentSnapshotId));
+        result.addAll(
+                manifestFile.rollingWrite(newEntries.iterator(), currentSnapshotId, schemaId));
         return result;
     }
 
@@ -1351,8 +1360,13 @@ public class IcebergCommitCallback implements CommitCallback, TagCallback {
             return Collections.emptyList();
         }
 
+        SchemaCache schemaCache = new SchemaCache();
+        int schemaId = (int) schemaCache.getLatestSchemaId();
         return manifestFile.rollingWrite(
-                icebergDvEntries.iterator(), snapshotId, IcebergManifestFileMeta.Content.DELETES);
+                icebergDvEntries.iterator(),
+                snapshotId,
+                schemaId,
+                IcebergManifestFileMeta.Content.DELETES);
     }
 
     // -------------------------------------------------------------------------------------
